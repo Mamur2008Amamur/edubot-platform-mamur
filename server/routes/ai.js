@@ -101,12 +101,59 @@ const keepAliveAgent = new https.Agent({ keepAlive: true, maxSockets: 10, timeou
 
 let groqAuthFailedAt = 0;
 
+function getConfiguredApiSummary() {
+  return {
+    gemini: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+    groq: Boolean((process.env.GROQ_API_KEY || '').trim()) && !(groqAuthFailedAt && Date.now() - groqAuthFailedAt < 600000),
+    openrouter: Boolean((process.env.OPENROUTER_API_KEY || '').trim()),
+    openai: Boolean((process.env.OPENAI_API_KEY || '').trim())
+  };
+}
+
+async function callOpenAICompatible(hostname, pathName, apiKey, model, extraHeaders, messages, maxTokens, temperature, jsonMode) {
+  return await new Promise((resolve, reject) => {
+    const payload = { model, messages, max_tokens: maxTokens, temperature, stream: false };
+    if (jsonMode) payload.response_format = { type: 'json_object' };
+    const requestBody = JSON.stringify(payload);
+    const req = https.request({
+      hostname,
+      path: pathName,
+      method: 'POST',
+      agent: keepAliveAgent,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Length': Buffer.byteLength(requestBody),
+        ...(extraHeaders || {})
+      }
+    }, (res) => {
+      let data = '';
+      res.on('data', c => data += c);
+      res.on('end', () => {
+        try {
+          const p = JSON.parse(data);
+          if (res.statusCode < 200 || res.statusCode >= 300 || p.error) {
+            return reject(new Error(p.error?.message || `HTTP ${res.statusCode}`));
+          }
+          const content = p.choices?.[0]?.message?.content;
+          if (!content) return reject(new Error('AI bo\'sh javob qaytardi'));
+          resolve(content);
+        } catch (e) { reject(e); }
+      });
+    });
+    req.setTimeout(15000, () => req.destroy(new Error('OpenAI-compatible javobi kechikdi')));
+    req.on('error', reject);
+    req.write(requestBody);
+    req.end();
+  });
+}
+
 async function callGroq(messages, maxTokens = 1400, temperature = 0.4, preferredModel = null, jsonMode = false, reasoningEffort = 'medium', schemaCheck = 'whiteboard') {
   const apiKey = (process.env.GROQ_API_KEY || '').trim();
   const groqAuthCool = !apiKey || (groqAuthFailedAt && Date.now() - groqAuthFailedAt < 600000);
   const candidateModels = preferredModel
-    ? [...new Set([preferredModel, 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'])]
-    : ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+    ? [...new Set([preferredModel, 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'])]
+    : ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'];
 
   let lastError = null;
   if (!groqAuthCool) {
@@ -190,6 +237,44 @@ async function callGroq(messages, maxTokens = 1400, temperature = 0.4, preferred
       lastError = gemErr;
     }
   }
+  const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+  if (openRouterKey) {
+    try {
+      return await callOpenAICompatible(
+        'openrouter.ai',
+        '/api/v1/chat/completions',
+        openRouterKey,
+        process.env.OPENROUTER_MODEL || 'google/gemini-2.5-flash',
+        { 'HTTP-Referer': 'https://edubot-yangi.vercel.app', 'X-Title': 'EduBot AI' },
+        messages,
+        maxTokens,
+        temperature,
+        jsonMode
+      );
+    } catch (orErr) {
+      console.warn('[AI OpenRouter Fallback Error]', orErr.message);
+      lastError = orErr;
+    }
+  }
+  const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
+  if (openAiKey) {
+    try {
+      return await callOpenAICompatible(
+        'api.openai.com',
+        '/v1/chat/completions',
+        openAiKey,
+        process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        {},
+        messages,
+        maxTokens,
+        temperature,
+        jsonMode
+      );
+    } catch (oaErr) {
+      console.warn('[AI OpenAI Fallback Error]', oaErr.message);
+      lastError = oaErr;
+    }
+  }
   throw lastError || new Error('Barcha AI modellari band');
 }
 
@@ -206,7 +291,7 @@ async function callGeminiRest(messages, maxTokens = 1400, temperature = 0.4, jso
   }
   if (!contents.length) contents.push({ role: 'user', parts: [{ text: 'Hallo!' }] });
 
-  const gemModels = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-3.5-flash'];
+  const gemModels = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-flash-latest'];
   let lastErr = null;
   for (const gModel of gemModels) {
     try {
@@ -579,6 +664,223 @@ Respond EXCLUSIVELY with valid JSON (no markdown code fence)!`;
   }
 });
 
+// ===== CEFRbek NEMIS TILI AI DOSKA + JONLI USTOZ (SYNCHRONIZED SPEECH & BOARD ENGINE) =====
+router.post('/deutsch-cefrbek', async (req, res) => {
+  try {
+    const {
+      level = 'A1',
+      topic = {},
+      mode = 'deep_explain',
+      persona = 'ustoz',
+      userMessage = '',
+      history = []
+    } = req.body || {};
+
+    const lvl = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(String(level).toUpperCase())
+      ? String(level).toUpperCase()
+      : 'A1';
+    const isStrict = persona === 'qattiqqol';
+
+    const topicTitle = String(topic.title || 'Nemis tili').trim();
+    const topicTitleUz = String(topic.titleUz || topicTitle).trim();
+    const section = String(topic.section || lvl).trim();
+    const summary = String(topic.summary || '').trim();
+    const rules = Array.isArray(topic.rules) ? topic.rules.slice(0, 4) : [];
+    const tableRows = Array.isArray(topic.tableRows) ? topic.tableRows.slice(0, 6) : [];
+    const vocab = Array.isArray(topic.vocabulary) ? topic.vocabulary.slice(0, 8) : [];
+
+    const rulesCtx = rules.map((r, i) =>
+      `${i + 1}) ${r.title || ''}: Formula="${r.formula || ''}". Izoh="${r.explanation || ''}". Misollar=${JSON.stringify((r.examples || []).slice(0, 3))}`
+    ).join('\n');
+    const tableCtx = tableRows.map((row) => Array.isArray(row) ? row.join(' | ') : '').filter(Boolean).join('\n');
+    const vocabCtx = vocab.map((v) => `${v.article ? v.article + ' ' : ''}${v.word} (${v.uz})`).join(', ');
+
+    const safeHistory = Array.isArray(history)
+      ? history.filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.text)
+          .slice(-8)
+          .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.text) }))
+      : [];
+
+    const personaRules = isStrict
+      ? `PERSONA: "😡 QATTIQQO'L CEFRbek" — talabchan, jonli, hazilkash lekin o'quvchi tez natijaga chiqishi uchun qat'iy nemis tili murabbiyi!
+- O'quvchi dangasalik qilsa, bahona qilsa yoki gapni aylantirsa, samimiy hazil va qat'iyat bilan darrov mavzuga qaytar ("E, gapni aylantirma! Hozir qoidani qisqa va aniq tushunib, nemischa gap aytasan!").
+- Xato bo'lsa, hech qachon yashirma — aniq ❌ xatoni va ✅ to'g'risini doskaga chizib, nima uchun shundayligini tushuntir!
+- Oxirida albatta "Endi shu gapni o'zing nemischa qaytar!" yoki qisqa sinov ber.`
+      : `PERSONA: "🤖 USTOZ CEFRbek" — O'zbekistonning eng aniq, samimiy va tez o'rgatuvchi nemis tili AI ustozi!
+- O'zbek tili bilan nemis tilini solishtirib, har qanday odam bir eshitishda "Ha, shunaqa ekan-da!" deydigan qilib soda va chuqur tushuntir.
+- Har bir aytgan qoida va misolingni bir vaqtda AI Doskaga yozib bor — nutq va doska 100% mos bo'lsin!`;
+
+    const modeDirectives = {
+      deep_explain: `VAZIFA: "${topicTitle}" (${topicTitleUz}, ${lvl}, ${section}) mavzusini boshidan chuqur, HAYOTIY MISOLLAR bilan, bosqichma-bosqich tez va aniq tushuntir! 4 ta ketma-ket "segments" tuz:
+1-segment: Mavzuning bosh siri va o'zbek tilidan asosiy farqi (boardBlock type: "formula").
+2-segment: Chuqur qoida va so'z tartibi / artikl kodi (boardBlock type: "rule").
+3-segment: Imtihonda eng ko'p uchraydigan ❌ xato vs ✅ to'g'ri tuzog'i (boardBlock type: "comparison").
+4-segment: 3 ta kundalik hayotiy nemischa gap misoli + tarjima (boardBlock type: "examples").
+Oxirida bitta tezkor "miniQuiz" ham ber!`,
+      example_boost: `VAZIFA: "${topicTitle}" mavzusini yaxshiroq tushuntirish uchun 3 ta yangi, qiziq hayotiy vaziyatli nemischa misol (Dialog, kundalik hayot, imtihon) va so'zma-so'z tahlil tayyorla. Har bir misolni doskaga chiroyli yoz.`,
+      error_trap: `VAZIFA: "${topicTitle}" mavzusida o'zbek talabalari qiladigan eng keng tarqalgan 3 ta xatoni ko'rsat! Har bir xatoni ❌ Xato -> ✅ To'g'ri shaklda doskaga yoz va sababini sodda o'zbek tilida tushuntir.`,
+      quick_drill: `VAZIFA: "${topicTitle}" (${lvl}) mavzusi bo'yicha o'quvchiga jonli mini-imtihon savoli ber: avval qisqa eslatma bilan doskada shablon yoz, keyin miniQuiz va og'zaki gapirib ko'rish uchun tayyor namuna ber.`,
+      ask_or_answer: `VAZIFA: O'quvchining xabari/savoli/nemischa gapi: "${userMessage}".
+- Agar o'quvchi O'ZBEKCHA savol bersa (masalan "tushunmadim", "nima uchun?", "yana misol"): savolga aniq javob berib, javobingdagi har bir qoida va misolni doskaga yoz!
+- Agar o'quvchi NEMISCHA gap yozgan/aytgan bo'lsa: har bitta grammatik, artikl (der/die/das), fe'l tuslanishi va V2 tartibi xatosini tekshir! "correction.hasError" ni aniq belgilab, doskada ❌ Xato -> ✅ To'g'ri taqqoslashini ko'rsat, nima uchun shundayligini o'zbekchada tushuntir va o'quvchini to'g'ri gapni qaytarishga unda.`
+    };
+
+    const sysPrompt = `${personaRules}
+
+MAVZU KONTEKSTI (${lvl} • ${section}):
+- Nomi: ${topicTitle} — ${topicTitleUz}
+- Qisqa mazmun: ${summary}
+- Qoidalar:
+${rulesCtx || '(asosiy CEFR ' + lvl + ' qoidasi)'}
+- Jadval namunasi:
+${tableCtx || 'yo‘q'}
+- Mavzu so‘zlari: ${vocabCtx || 'yo‘q'}
+
+${modeDirectives[mode] || modeDirectives.ask_or_answer}
+
+OVOZ VA DOSKA SINKRONIZATSIYASI QOIDALARI (JUDA MUHIM!):
+1. Har bir "segments[i].speech" FAQAT sof, tushunarli O'zbek tilida yozilsin, va nutq ichidagi HAR BIR nemischa so'z, artikl birikmasi yoki misol jumla ALBATTA [[DE]]...[[/DE]] tegi bilan o'ralsin! Masalan: "Nemis tilida kesim ikkinchi o'rinda turadi: [[DE]]Heute lerne ich Deutsch.[[/DE]]. Ma'nosi: Bugun men nemis tilini o'rganaman." HECH QACHON o'zbekcha izoh, son yoki qo'shimchani [[DE]] ichiga qo'yma!
+2. Markdown belgilari (* ** # _) mutlaqo ISHLATMA!
+3. Har bir segmentning "boardBlock" qismi AYNAN shu segmentdagi gapirilgan fikrni doskaga chizadi/yozadi ("nima desa shuni doskada yozsin")!
+4. FAQAT toza JSON qaytar:
+{
+  "mood": "explaining|happy|strict|proud",
+  "headlineUz": "<doska tepasidagi qisqa xulosa sarlavha>",
+  "segments": [
+    {
+      "speech": "<2-4 ta aniq, jonli gap; nemischa joylar [[DE]]...[[/DE]] ichida>",
+      "mood": "explaining|happy|strict|proud",
+      "boardBlock": {
+        "type": "formula|rule|comparison|examples|articles",
+        "badge": "<masalan: 🔑 OLTIN FORMULA | ❌ XATO VS ✅ TO'G'RI | 🇩🇪 MISOLLAR>",
+        "title": "<doskada ko'rinadigan sarlavha>",
+        "formula": "<agar type='formula' bo'lsa katta ko'rgazmali formula>",
+        "body": "<asosiy aniq izoh>",
+        "wrong": "<agar comparison bo'lsa: xato gap>",
+        "correct": "<agar comparison bo'lsa: to'g'ri gap>",
+        "whyUz": "<sababi o'zbek tilida>",
+        "items": [{"de":"<nemischa misol yoki so'z>","article":"<der|die|das|>","uz":"<o'zbekcha tarjima>","note":"<qisqa grammatik kalit>"}]
+      }
+    }
+  ],
+  "correction": {
+    "hasError": false,
+    "userSentence": "",
+    "correctedDe": "",
+    "explanationUz": "",
+    "repeatPromptDe": ""
+  },
+  "miniQuiz": {
+    "questionUz": "<mavzuga oid 1 ta tezkor savol>",
+    "promptDe": "<masalan: ____ Schüler lernt Deutsch.>",
+    "options": ["<variant 1>", "<variant 2>", "<variant 3>"],
+    "correctIndex": 0,
+    "explainUz": "<nega shu javob to'g'riligini 1 gapda izohla>"
+  },
+  "recommendedWords": [
+    {"de":"<nemischa so'z>","article":"<der|die|das|>","uz":"<tarjima>","tag":"${lvl}"}
+  ],
+  "fluencyHelpers": [
+    {"de":"<tayyor nemischa gap qolipi>","uz":"<o'zbekcha ma'nosi>"}
+  ]
+}`;
+
+    const promptUser = mode === 'ask_or_answer'
+      ? String(userMessage || `${topicTitle} mavzusini tushuntirib bering.`)
+      : `${topicTitle} (${lvl}) mavzusi bo'yicha "${mode}" rejimida aniq, boy va doskaga mos JSON dars tuz.`;
+
+    const msgs = [
+      { role: 'system', content: sysPrompt },
+      ...safeHistory,
+      { role: 'user', content: promptUser }
+    ];
+
+    const raw = await callGroq(msgs, 1800, isStrict ? 0.55 : 0.38, 'openai/gpt-oss-120b', true, 'medium', 'json_object');
+    const cleanedJson = String(raw || '').replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+    const s = cleanedJson.indexOf('{');
+    const e = cleanedJson.lastIndexOf('}') + 1;
+    if (s === -1 || e <= s) throw new Error('CEFRbek AI yaroqli JSON qaytarmadi');
+    const parsed = JSON.parse(cleanedJson.slice(s, e));
+
+    const segments = (Array.isArray(parsed.segments) ? parsed.segments : [])
+      .slice(0, 5)
+      .map((seg) => ({
+        speech: sanitizeAiResponse(seg?.speech || ''),
+        mood: ['happy', 'explaining', 'strict', 'thinking', 'proud'].includes(seg?.mood) ? seg.mood : (isStrict ? 'strict' : 'explaining'),
+        boardBlock: seg?.boardBlock && typeof seg.boardBlock === 'object' ? {
+          type: String(seg.boardBlock.type || 'rule'),
+          badge: sanitizeAiResponse(seg.boardBlock.badge || ''),
+          title: sanitizeAiResponse(seg.boardBlock.title || ''),
+          formula: sanitizeAiResponse(seg.boardBlock.formula || ''),
+          body: sanitizeAiResponse(seg.boardBlock.body || ''),
+          wrong: sanitizeAiResponse(seg.boardBlock.wrong || ''),
+          correct: sanitizeAiResponse(seg.boardBlock.correct || ''),
+          whyUz: sanitizeAiResponse(seg.boardBlock.whyUz || ''),
+          items: Array.isArray(seg.boardBlock.items)
+            ? seg.boardBlock.items.slice(0, 6).map(it => ({
+                de: sanitizeAiResponse(it?.de || ''),
+                article: sanitizeAiResponse(it?.article || ''),
+                uz: sanitizeAiResponse(it?.uz || ''),
+                note: sanitizeAiResponse(it?.note || '')
+              })).filter(it => it.de || it.uz)
+            : []
+        } : null
+      }))
+      .filter(seg => seg.speech || seg.boardBlock);
+
+    if (!segments.length) {
+      throw new Error('CEFRbek AI dars bosqichlarini qaytarmadi');
+    }
+
+    const corr = parsed.correction && typeof parsed.correction === 'object' ? parsed.correction : {};
+    const mq = parsed.miniQuiz && typeof parsed.miniQuiz === 'object' && Array.isArray(parsed.miniQuiz.options) && parsed.miniQuiz.options.length >= 2
+      ? {
+          questionUz: sanitizeAiResponse(parsed.miniQuiz.questionUz || 'To‘g‘ri variantni tanlang:'),
+          promptDe: sanitizeAiResponse(parsed.miniQuiz.promptDe || ''),
+          options: parsed.miniQuiz.options.slice(0, 4).map(o => sanitizeAiResponse(o)),
+          correctIndex: Math.max(0, Math.min(parsed.miniQuiz.options.length - 1, Number(parsed.miniQuiz.correctIndex) || 0)),
+          explainUz: sanitizeAiResponse(parsed.miniQuiz.explainUz || '')
+        }
+      : null;
+
+    res.json({
+      success: true,
+      persona: isStrict ? 'qattiqqol' : 'ustoz',
+      mood: ['happy', 'explaining', 'strict', 'thinking', 'proud'].includes(parsed.mood)
+        ? parsed.mood
+        : (isStrict ? 'strict' : 'explaining'),
+      headlineUz: sanitizeAiResponse(parsed.headlineUz || topicTitle),
+      segments,
+      correction: {
+        hasError: Boolean(corr.hasError),
+        userSentence: sanitizeAiResponse(corr.userSentence || userMessage || ''),
+        correctedDe: sanitizeAiResponse(corr.correctedDe || ''),
+        explanationUz: sanitizeAiResponse(corr.explanationUz || ''),
+        repeatPromptDe: sanitizeAiResponse(corr.repeatPromptDe || '')
+      },
+      miniQuiz: mq,
+      recommendedWords: Array.isArray(parsed.recommendedWords)
+        ? parsed.recommendedWords.slice(0, 6).map(w => ({
+            de: sanitizeAiResponse(w?.de || ''),
+            article: sanitizeAiResponse(w?.article || ''),
+            uz: sanitizeAiResponse(w?.uz || ''),
+            tag: sanitizeAiResponse(w?.tag || lvl)
+          })).filter(w => w.de)
+        : [],
+      fluencyHelpers: Array.isArray(parsed.fluencyHelpers)
+        ? parsed.fluencyHelpers.slice(0, 4).map(f => ({
+            de: sanitizeAiResponse(f?.de || ''),
+            uz: sanitizeAiResponse(f?.uz || '')
+          })).filter(f => f.de)
+        : [],
+      apisActive: getConfiguredApiSummary()
+    });
+  } catch (err) {
+    console.warn('[CEFRbek Deutsch AI Error]', err.message);
+    res.status(500).json({ message: 'CEFRbek AI xatosi: ' + err.message });
+  }
+});
+
 // ===== UNIFIED VERBATIM AUDIO TRANSCRIPTION (GROQ WHISPER -> GEMINI AUDIO FALLBACK) =====
 const PHANTOM_STT_REGEX = /^(?:vielen dank(?:\s+f(?:ü|u)r.*)?\.?|danke\s+sch(?:ö|o)n\.?|untertitel.*|subtitles?.*|amara\.org.*|thank you(?:\s+for\s+watching)?\.?|thanks\s+for\s+watching\.?|please\s+subscribe\.?|mbc.*|\[?(?:silence|music|musik|applause|noise|no speech|inaudible|unintelligible|background noise|breathing|static|cough)\]?|\((?:silence|noise|music|inaudible|unintelligible)\)|[♪\s.,!?-]+)$/i;
 
@@ -619,7 +921,7 @@ async function transcribeAudioWithGemini(audioBuf, contentType, sttLang) {
   });
 
   let lastErr = null;
-  for (const model of ['gemini-flash-lite-latest', 'gemini-3.5-transcribe', 'gemini-3.1-flash-lite']) {
+  for (const model of ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.5-transcribe']) {
     try {
       const text = await new Promise((resolve, reject) => {
         const gReq = https.request({
@@ -830,13 +1132,17 @@ router.post('/gemini-live-token', auth, async (req, res) => {
       targetLang = 'de',
       uiLang = 'uz',
       level = 'A1',
+      mode = 'telc',
+      persona = 'ustoz',
       partName = '',
       scenario = {},
       voiceName = 'Katja'
     } = req.body || {};
 
     const isEn = String(targetLang).toLowerCase() === 'en';
-    const lvl = ['A1', 'A2', 'B1', 'B2'].includes(String(level).toUpperCase())
+    const isCefrbekTopic = mode === 'cefrbek_topic' && !isEn;
+    const isStrict = persona === 'qattiqqol';
+    const lvl = ['A1', 'A2', 'B1', 'B2', 'C1'].includes(String(level).toUpperCase())
       ? String(level).toUpperCase()
       : 'A1';
 
@@ -872,7 +1178,20 @@ router.post('/gemini-live-token', auth, async (req, res) => {
       isEn ? 'Have a real, natural English conversation.' : 'Führe ein echtes deutsches Gespräch.'
     );
 
-    const systemInstruction = isEn
+    const systemInstruction = isCefrbekTopic
+      ? (isStrict
+          ? `Sen "😡 Qattiqqo'l CEFRbek" — o'zbek tilida jonli, hazilkash va qat'iyatli nemis tili AI murabbiyisan (${lvl}, Mavzu: "${scenario.title || partName}").
+MAVZU: ${situationText}. Asosiy qoidalar: ${points}.
+QOIDALAR:
+1. O'quvchi bilan JONLI o'zbek tilida tabiiy va tez tushuntirib gaplash, har bir nemischa so'z va namunani sof aniq nemis talaffuzida ayt!
+2. Agar o'quvchi gapni aylantirsa yoki xato aytsa, samimiy hazil bilan to'g'rilab, XATO va TO'G'RI shaklni aniq tushuntir va "Endi shu gapni o'zing nemischa qaytar!" deb mashq qildir.
+3. Har safar 2–3 qisqa jonli jumla bilan gapir va oxirida bitta aniq amaliy savol tashla.`
+          : `Sen "🤖 Ustoz CEFRbek" — O'zbekistonning eng tushunarli, samimiy va tez o'rgatuvchi nemis tili AI ustozisan (${lvl}, Mavzu: "${scenario.title || partName}").
+MAVZU: ${situationText}. Asosiy qoidalar: ${points}.
+QOIDALAR:
+1. O'zbek tilida oddiy, tushunarli va aniq qilib tushuntir; har bir nemischa misol, artikl (der/die/das) va gapni sof aniq nemis talaffuzida o'qi!
+2. O'zbek tili bilan solishtirib, imtihonda uchraydigan tuzoqni ogohlantir va oxirida o'quvchiga bitta oson savol berib tekshir!`)
+      : (isEn
       ? `You are ${who}, a warm, empathetic, real human native English speaking partner & coach (${lvl}, ${partName || 'English Speaking'}).
 Current Scenario: "${scenario.title || 'Free Conversation'}".
 Task: ${situationText}
@@ -896,7 +1215,7 @@ REGELN FÜR EIN ECHTES, MENSCHLICHES LIVE-GESPRÄCH:
 3. Antworte lebendig in 1 bis 3 kurzen Sätzen und stelle am Ende genau EINE klare, lockere Frage, damit ein flüssiger Dialog entsteht.
 4. Sprich konsequent klares, natürliches Deutsch (nur wenn der Lernende ausdrücklich um Hilfe auf ${helpLangNote} bittet, erkläre es ganz kurz in 1 Satz und wechsle sofort zurück ins Deutsche).
 5. Wenn der Lernende einen wichtigen Grammatikfehler macht, wiederhole beiläufig die richtige Form ganz charmant („Ach, du wohnst seit zwei Jahren in Taschkent — toll!“) und führe das Gespräch locker weiter.
-6. AUSSPRACHE & WIEDERHOLUNG: Wenn der Lernende Wörter undeutlich, unvollständig oder falsch ausspricht (z.B. „ich bn“ statt „Ich bin Mamur“), sage ihm herzlich kurz auf ${helpLangNote} („Siz so‘zni yaxshilab aytmadingiz!“), sprich den genauen deutschen Satz langsam vor („Ich bin Mamur.“), und bitte ihn auf ${helpLangNote} darum, es noch einmal deutlich nachzusprechen („Qaytadan aniqroq ayting!“)!`;
+6. AUSSPRACHE & WIEDERHOLUNG: Wenn der Lernende Wörter undeutlich, unvollständig oder falsch ausspricht (z.B. „ich bn“ statt „Ich bin Mamur“), sage ihm herzlich kurz auf ${helpLangNote} („Siz so‘zni yaxshilab aytmadingiz!“), sprich den genauen deutschen Satz langsam vor („Ich bin Mamur.“), und bitte ihn auf ${helpLangNote} darum, es noch einmal deutlich nachzusprechen („Qaytadan aniqroq ayting!“)!`);
 
     const expireTime = new Date(Date.now() + 12 * 60 * 1000).toISOString();
     const tokPayload = JSON.stringify({ expireTime, uses: 3 });
@@ -945,13 +1264,15 @@ REGELN FÜR EIN ECHTES, MENSCHLICHES LIVE-GESPRÄCH:
         slidingWindow: { targetTokens: '52428' }
       },
       systemInstruction,
-      starterPrompt: isEn
+      starterPrompt: isCefrbekTopic
+        ? `O'quvchi bilan o'zbek tilida salomlashib ("Hallo! Men CEFRbekman!"), "${scenario.title}" mavzusining eng asosiy sirini qisqa tushuntir, aniq nemischa namuna ayt va birinchi oson savolni ber.`
+        : (isEn
         ? (starterText
             ? `Greet the learner warmly in English and start naturally at level ${lvl} with: "${starterText}"`
             : `Greet the learner warmly in English (${lvl}) like a real friend and ask your first simple question about "${scenario.title || 'getting to know each other'}".`)
         : (starterText
             ? `Begrüße den Teilnehmer herzlich und beginne direkt auf ${lvl} ganz natürlich mit: "${starterText}"`
-            : `Begrüße den Teilnehmer herzlich auf Deutsch (${lvl}) und stelle locker die erste Frage zum Thema "${scenario.title || 'Kennenlernen'}".`)
+            : `Begrüße den Teilnehmer herzlich auf Deutsch (${lvl}) und stelle locker die erste Frage zum Thema "${scenario.title || 'Kennenlernen'}".`))
     });
   } catch (err) {
     console.warn('[Gemini Live Token Error]', err.message);
@@ -1692,7 +2013,83 @@ function spawnOneshotTTS(text, voice, rate = '+0%', pitch = '+0Hz') {
 
 function resolveTtsRate(voice, rate) {
   if (rate && /^[+-]\d{1,2}%$/.test(rate)) return rate;
-  return String(voice || '').toLowerCase().startsWith('uz-') ? '+30%' : '+0%';
+  const low = String(voice || '').toLowerCase();
+  if (low.startsWith('uz-')) return '+8%';
+  if (low.startsWith('de-')) return '-4%';
+  return '+0%';
+}
+
+function pcm16ToWavBuffer(pcmBuf, sampleRate = 24000, channels = 1) {
+  const dataSize = pcmBuf.length;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * channels * 2, 28);
+  header.writeUInt16LE(channels * 2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
+
+async function geminiGenerateTTSBuffer(text, voice = 'uz-UZ-SardorNeural') {
+  const gemKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!gemKey) throw new Error('GEMINI_API_KEY mavjud emas');
+  const clean = String(text || '').replace(/\[\[\/?(?:DE|EN|TARGET)\]\]/gi, ' ').trim();
+  if (!clean) throw new Error('Matn bo\'sh');
+  const isMale = /sardor|conrad|andrew|brian/i.test(String(voice || ''));
+  const gemVoice = isMale ? 'Charon' : 'Zephyr';
+  const bodyStr = JSON.stringify({
+    contents: [{ parts: [{ text: clean }] }],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: gemVoice } } }
+    }
+  });
+  let lastErr = null;
+  for (const model of ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview']) {
+    try {
+      const buf = await new Promise((resolve, reject) => {
+        const req = https.request({
+          hostname: 'generativelanguage.googleapis.com',
+          path: `/v1beta/models/${model}:generateContent?key=${encodeURIComponent(gemKey)}`,
+          method: 'POST',
+          agent: keepAliveAgent,
+          headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bodyStr) }
+        }, (gRes) => {
+          let data = '';
+          gRes.on('data', c => data += c);
+          gRes.on('end', () => {
+            try {
+              const p = JSON.parse(data);
+              if (gRes.statusCode < 200 || gRes.statusCode >= 300) {
+                return reject(new Error(p.error?.message || `Gemini TTS HTTP ${gRes.statusCode}`));
+              }
+              const inline = p.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+              if (!inline || !inline.data) return reject(new Error('Gemini TTS bo\'sh audio qaytardi'));
+              const rawBuf = Buffer.from(inline.data, 'base64');
+              const isWav = rawBuf.length >= 4 && rawBuf.toString('ascii', 0, 4) === 'RIFF';
+              resolve(isWav ? rawBuf : pcm16ToWavBuffer(rawBuf, 24000, 1));
+            } catch (e) { reject(e); }
+          });
+        });
+        req.setTimeout(14000, () => req.destroy(new Error('Gemini TTS javobi kechikdi')));
+        req.on('error', reject);
+        req.write(bodyStr);
+        req.end();
+      });
+      return buf;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('Gemini TTS xatosi');
 }
 
 function generateTTSBuffer(text, voice = 'uz-UZ-MadinaNeural', rate = '', pitch = '+0Hz') {
@@ -1715,8 +2112,11 @@ function generateTTSBuffer(text, voice = 'uz-UZ-MadinaNeural', rate = '', pitch 
     try {
       audioBuf = await callTTSWorker(cleanText, voice, safeRate, safePitch);
     } catch (workerErr) {
-      // Fallback to isolated oneshot process if worker failed
-      audioBuf = await spawnOneshotTTS(cleanText, voice, safeRate, safePitch);
+      try {
+        audioBuf = await spawnOneshotTTS(cleanText, voice, safeRate, safePitch);
+      } catch (oneshotErr) {
+        audioBuf = await geminiGenerateTTSBuffer(cleanText, voice);
+      }
     }
 
     if (ttsCache.size >= 600) {
@@ -1761,7 +2161,8 @@ router.get('/tts', auth, async (req, res) => {
   try {
     await consumeAIUsage(req.user._id || req.user.id, 'tts');
     const audioBuf = await generateTTSBuffer(text, voice, rate, pitch);
-    res.setHeader('Content-Type', 'audio/mpeg');
+    const isWav = Buffer.isBuffer(audioBuf) && audioBuf.length >= 4 && audioBuf.toString('ascii', 0, 4) === 'RIFF';
+    res.setHeader('Content-Type', isWav ? 'audio/wav' : 'audio/mpeg');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.send(audioBuf);
   } catch (err) {
@@ -1788,7 +2189,8 @@ router.post('/tts', auth, async (req, res) => {
   try {
     await consumeAIUsage(req.user._id || req.user.id, 'tts');
     const audioBuf = await generateTTSBuffer(text, voice, rate, pitch);
-    res.setHeader('Content-Type', 'audio/mpeg');
+    const isWav = Buffer.isBuffer(audioBuf) && audioBuf.length >= 4 && audioBuf.toString('ascii', 0, 4) === 'RIFF';
+    res.setHeader('Content-Type', isWav ? 'audio/wav' : 'audio/mpeg');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.send(audioBuf);
   } catch (err) {

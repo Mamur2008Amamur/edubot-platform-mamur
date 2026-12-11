@@ -38,21 +38,8 @@ _GERMAN_SPEECH_TERMS = (
     "Präteritum", "Plusquamperfekt", "Perfekt", "Futur", "Passiv", "Konjunktiv",
     "Infinitiv", "Partizip", "Nebensatz", "Hauptsatz", "Subjekt", "Prädikat",
     "Modalverb", "Modalverben", "Nullartikel", "Indefinitpronomen", "Nominalisierung",
-    "Doppelkonnektoren", "Verb", "Verben", "Nomen", "Adjektiv", "Adjektive",
-    "Präposition", "Präpositionen", "Artikel", "Satz", "Sätze", "Student", "Schüler",
-    "Wasser", "Vater", "Vase", "Jahr", "Zeit", "Straße", "Fluss", "Alphabet",
-    "Ich", "du", "er", "sie", "es", "wir", "ihr", "man", "mich", "dich", "sich",
-    "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem",
-    "einer", "eines", "kein", "keine", "keinen", "keinem", "und", "oder", "aber",
-    "weil", "dass", "wenn", "als", "ob", "damit", "um", "ohne", "mit", "für",
-    "ist", "sind", "war", "waren", "hat", "haben", "wird", "werden", "kann",
-    "muss", "soll", "darf", "nicht", "heute", "morgen", "gestern",
-    "lerne", "lernst", "lernt", "lernen", "schreibe", "schreibst", "schreibt",
-    "schreiben", "komme", "kommst", "kommt", "kommen", "gehe", "gehst", "geht",
-    "gehen", "fahre", "fährst", "fährt", "fahren", "mache", "machst", "macht",
-    "machen", "lese", "liest", "lesen", "wohne", "wohnst", "wohnt", "wohnen",
-    "spreche", "sprichst", "spricht", "sprechen", "heisse", "heiße", "heißt",
-    "Deutsch", "deutsch", "Jahre", "Jahr", "alt", "Buch", "Haus", "Frau", "Mann",
+    "Doppelkonnektoren", "Präposition", "Präpositionen", "Artikel",
+    "Deutsch",
 )
 _GERMAN_TERMS_RE = re.compile(
     r"(?<!\w)(?:" + "|".join(re.escape(term) for term in sorted(_GERMAN_SPEECH_TERMS, key=len, reverse=True)) + r")(?!\w)",
@@ -267,10 +254,15 @@ async def _synth_single_chunk(
 
 
 def _resolve_rate(voice: str, rate: str | None) -> str:
-    """Use a clear +30% pace for Uzbek voices unless caller sets a rate."""
+    """Use a crisp, well-paced +8% rhythm for Uzbek and -4% articulated German."""
     if rate is not None and str(rate).strip():
         return str(rate).strip()
-    return "+30%" if (voice or "").lower().startswith("uz-") else "+0%"
+    low = (voice or "").lower()
+    if low.startswith("uz-"):
+        return "+8%"
+    if low.startswith("de-"):
+        return "-4%"
+    return "+0%"
 
 
 def _german_counterpart_voice(uz_voice: str) -> str:
@@ -310,7 +302,7 @@ def _build_bilingual_jobs(text: str, base_voice: str, raw_rate: str | None):
     uz_voice = base_voice or "uz-UZ-MadinaNeural"
     de_voice = _german_counterpart_voice(uz_voice)
     uz_rate = _resolve_rate(uz_voice, raw_rate)
-    de_rate = "+0%"
+    de_rate = "-4%" if (not raw_rate or str(raw_rate).strip() in ("+8%", "+10%", "+0%")) else _resolve_rate(de_voice, raw_rate)
 
     jobs: list[tuple[str, str, str]] = []
 
@@ -338,6 +330,71 @@ def _build_bilingual_jobs(text: str, base_voice: str, raw_rate: str | None):
     return jobs
 
 
+def _pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = 24000, channels: int = 1) -> bytes:
+    import struct
+    data_size = len(pcm_bytes)
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_size,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        channels,
+        sample_rate,
+        sample_rate * channels * 2,
+        channels * 2,
+        16,
+        b"data",
+        data_size,
+    )
+    return header + pcm_bytes
+
+
+def _synth_with_gemini_sync(text: str, voice: str) -> bytes:
+    """Fallback neural audio via Gemini TTS API when Edge TTS is blocked or offline."""
+    import urllib.request
+    gem_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not gem_key:
+        raise RuntimeError("GEMINI_API_KEY not configured")
+    clean = re.sub(r"\[\[/?(?:DE|EN|TARGET)\]\]", " ", text or "", flags=re.I)
+    clean = clean_generic_tts(clean)
+    if not clean:
+        return b""
+    male = "sardor" in (voice or "").lower() or "conrad" in (voice or "").lower()
+    gem_voice = "Charon" if male else "Zephyr"
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": clean}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": gem_voice}}},
+        },
+    }).encode("utf-8")
+    last_err = None
+    for model in ("gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview"):
+        try:
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gem_key}",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            inline = data["candidates"][0]["content"]["parts"][0].get("inlineData", {})
+            b64 = inline.get("data", "")
+            mime = (inline.get("mimeType") or "").lower()
+            raw_bytes = base64.b64decode(b64) if b64 else b""
+            if not raw_bytes:
+                raise RuntimeError("Empty Gemini audio payload")
+            if raw_bytes[:4] == b"RIFF" or "wav" in mime:
+                return raw_bytes
+            return _pcm16_to_wav(raw_bytes, 24000, 1)
+        except Exception as exc:
+            last_err = exc
+    raise last_err or RuntimeError("Gemini TTS failed")
+
+
 async def synthesize_bytes(
     text: str,
     voice: str = "uz-UZ-MadinaNeural",
@@ -361,10 +418,13 @@ async def synthesize_bytes(
         jobs = _build_bilingual_jobs(raw, voice, rate)
         if not jobs:
             return b""
-        part_bytes = await asyncio.gather(
-            *(_synth_single_chunk(t, v, r, pitch) for v, r, t in jobs)
-        )
-        audio = _join_mp3_parts(list(part_bytes))
+        try:
+            part_bytes = await asyncio.gather(
+                *(_synth_single_chunk(t, v, r, pitch) for v, r, t in jobs)
+            )
+            audio = _join_mp3_parts(list(part_bytes))
+        except Exception:
+            audio = await asyncio.to_thread(_synth_with_gemini_sync, raw, voice)
         if audio:
             _save_cached_audio(key, audio)
         return audio
@@ -379,14 +439,17 @@ async def synthesize_bytes(
     if cached is not None:
         return cached
 
-    chunks = _speech_chunks(spoken_text, voice)
-    if len(chunks) == 1:
-        audio = await _synth_single_chunk(chunks[0], voice, eff_rate, pitch)
-    else:
-        part_bytes = await asyncio.gather(
-            *(_synth_single_chunk(c, voice, eff_rate, pitch) for c in chunks)
-        )
-        audio = _join_mp3_parts(list(part_bytes))
+    try:
+        chunks = _speech_chunks(spoken_text, voice)
+        if len(chunks) == 1:
+            audio = await _synth_single_chunk(chunks[0], voice, eff_rate, pitch)
+        else:
+            part_bytes = await asyncio.gather(
+                *(_synth_single_chunk(c, voice, eff_rate, pitch) for c in chunks)
+            )
+            audio = _join_mp3_parts(list(part_bytes))
+    except Exception:
+        audio = await asyncio.to_thread(_synth_with_gemini_sync, raw, voice)
 
     if audio:
         _save_cached_audio(key, audio)

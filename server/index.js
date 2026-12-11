@@ -8,8 +8,11 @@ const mongoSanitize = require('express-mongo-sanitize');
 const xss           = require('xss-clean');
 const path          = require('path');
 
+const compression = require('compression');
+
 const app = express();
 app.set('trust proxy', 1);
+app.use(compression());
 
 mongoose.set('bufferCommands', false);
 
@@ -81,12 +84,16 @@ app.use('/api/auth',     authLimit);
 app.use('/api/ai',       aiLimit);
 app.use('/api/battle',   battleLimit);
 
-// Static fayllar (local serverda)
+// Static fayllar (local serverda) - keshlash bilan
 app.use(express.static(path.join(__dirname, '../client'), {
-  etag: false,
-  maxAge: 0,
-  setHeaders: (res) => {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  etag: true,
+  maxAge: '1d',
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    }
   }
 }));
 
@@ -106,6 +113,8 @@ async function connectDB() {
     await mongoose.connect(process.env.MONGO_URI, {
       serverSelectionTimeoutMS: 2000,
       connectTimeoutMS: 2000,
+      maxPoolSize: 10,
+      minPoolSize: 2,
     });
     dbConnected = true;
     console.log('✅ MongoDB ulandi!');
