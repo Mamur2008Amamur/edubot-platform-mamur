@@ -11,3 +11,6 @@ coverage/
 __pycache__/
 *.pyc
 .tts_cache/
+
+.vercel
+.env*
