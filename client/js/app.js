@@ -1,6 +1,6 @@
 const API = '/api';
 window.API = API;
-let currentUser = null, token = null, chatHistory = [], guestExpiryTimer = null;
+let currentUser = null, token = null, chatHistory = [];
 let pendingForgotEmail = '';
 
 function getAuthToken() {
@@ -1554,12 +1554,12 @@ async function checkAuth() {
         setAuthShellState(false);
       }
     } else if (r.status === 401 || r.status === 403) {
-      const expiredGuest = currentUser && currentUser.guest;
+      const removedGuest = currentUser && currentUser.guest;
       setAuthToken(null);
       currentUser = null;
       localStorage.removeItem('edubot_user');
       setAuthShellState(false);
-      if (expiredGuest) showErr('Mehmon sessiyasi tugadi. Yangi mehmon sessiyasini boshlang yoki tizimga kiring.');
+      if (removedGuest) showErr('Mehmon hisobi olib tashlangan. Doimiy hisobga kiring yoki ro‘yxatdan o‘ting.');
     } else {
       setAuthToken(null);
       currentUser = null;
@@ -1577,42 +1577,6 @@ async function checkAuth() {
   }
 }
 document.addEventListener('DOMContentLoaded', checkAuth);
-function expireAuthOnLeave() {
-  if (!getAuthToken()) return;
-  logout();
-  showErr('Xavfsizlik uchun sessiya yopildi. Davom etish uchun qayta kiring.');
-}
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') expireAuthOnLeave();
-});
-window.addEventListener('pagehide', expireAuthOnLeave);
-async function startGuestSession() {
-  showErr('');
-  const email = document.getElementById('guestEmail').value.trim();
-  const btn = document.querySelector('#guestEmailForm .auth-primary-btn');
-  setAuthBtnBusy(btn, true, '⏳ Mehmon sessiyasi ochilmoqda...');
-  try {
-    const response = await fetch(`${API}/auth/guest/start`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email })
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) { showErr(data.message || 'Mehmon sessiyasini ochib bo‘lmadi.'); return; }
-    if (!data.token || !data.user) {
-      showErr('Server javobi noto‘g‘ri. Qaytadan urinib ko‘ring.');
-      return;
-    }
-    setAuthToken(data.token);
-    loginSuccess(data.user);
-    showToast(data.notice || 'Mehmon sessiyasi 24 soatga ochildi.');
-  } catch (error) {
-    console.error('Mehmon sessiyasini boshlash xatosi:', error);
-    showErr('Server bilan bog‘lanib bo‘lmadi. Qayta urinib ko‘ring.');
-  } finally {
-    setAuthBtnBusy(btn, false);
-  }
-}
 
 async function forgotPassword() {
   const email = document.getElementById('forgotEmail').value.trim();
@@ -1641,11 +1605,11 @@ async function resetPassword() {
 }
 
 function switchTab(t) {
-  ['loginForm', 'registerForm', 'guestEmailForm', 'forgotForm', 'resetForm'].forEach(id => {
+  ['loginForm', 'registerForm', 'forgotForm', 'resetForm'].forEach(id => {
     const el = document.getElementById(id); if (el) el.style.display = 'none';
   });
-  const show = document.getElementById(t === 'login' ? 'loginForm' : t === 'register' ? 'registerForm' : t === 'guest-email' ? 'guestEmailForm' : t === 'forgot' ? 'forgotForm' : 'resetForm');
-  if (show) show.style.display = 'block';
+  const show = document.getElementById(t === 'login' ? 'loginForm' : t === 'register' ? 'registerForm' : t === 'forgot' ? 'forgotForm' : 'resetForm');
+  if (show) show.style.display = show.classList.contains('auth-form') ? 'flex' : 'block';
   // Tab styling
   const tabsRow = document.getElementById('authTabsRow');
   if (tabsRow) tabsRow.style.display = (t === 'login' || t === 'register') ? 'flex' : 'none';
@@ -1655,9 +1619,8 @@ function switchTab(t) {
   const heading = document.getElementById('authHeading');
   const description = document.querySelector('.auth-intro p');
   const authCopy = {
-    login: ["Xush kelibsiz", "Davom etish uchun hisobingizga kiring yoki bepul sinab ko'ring."],
+    login: ["Xush kelibsiz", "Hisobingizga kiring yoki yangi hisob yarating."],
     register: ["O'rganishni boshlang", "Email va parol bilan hisob yarating."],
-    'guest-email': ['Mehmon sifatida boshlang', 'Email ixtiyoriy — 24 soatdan keyin eslatma uchun.'],
     forgot: ['Parolni tiklash', 'Email manzilingizga tasdiqlash kodi yuboramiz.'],
     reset: ['Yangi parol yarating', 'Tasdiqlash kodini va yangi parolingizni kiriting.']
   }[t];
@@ -1708,6 +1671,7 @@ function setAuthBtnBusy(btn, busy, busyLabel) {
 }
 
 async function login(evt) {
+  if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
   showErr('');
   const emailEl = document.getElementById('loginEmail'), pwEl = document.getElementById('loginPassword');
   if (!emailEl || !pwEl) return;
@@ -1746,6 +1710,7 @@ async function login(evt) {
 }
 
 async function register(evt) {
+  if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
   showErr('');
   const nameEl = document.getElementById('regName'), emailEl = document.getElementById('regEmail'), pwEl = document.getElementById('regPassword');
   if (!nameEl || !emailEl || !pwEl) return;
@@ -1785,10 +1750,6 @@ async function register(evt) {
   finally { setAuthBtnBusy(btn, false); }
 }
 
-function quickGuestLogin() {
-  switchTab('guest-email');
-}
-
 // ===== UI HELPERS =====
 const safeSet = (id, val, attr = 'textContent') => {
   const el = document.getElementById(id);
@@ -1798,19 +1759,6 @@ const safeSet = (id, val, attr = 'textContent') => {
 function loginSuccess(user) {
   currentUser = sanitizeUser(user);
   try { localStorage.setItem('edubot_user', JSON.stringify(currentUser)); } catch (e) {}
-  if (guestExpiryTimer) clearTimeout(guestExpiryTimer);
-  if (currentUser.guest && currentUser.guestExpiresAt) {
-    const remaining = new Date(currentUser.guestExpiresAt).getTime() - Date.now();
-    if (remaining <= 0) {
-      logout();
-      showErr('Mehmon sessiyasi muddati tugadi. Yangi mehmon sessiyasini boshlang yoki tizimga kiring.');
-      return;
-    }
-    guestExpiryTimer = setTimeout(() => {
-      logout();
-      showErr('Mehmon sessiyasi muddati tugadi. Yangi mehmon sessiyasini boshlang yoki tizimga kiring.');
-    }, remaining);
-  }
 
   setAuthShellState(true);
   try { updateUI(); } catch (e) { console.error("UI update error", e); }
@@ -3085,8 +3033,6 @@ function closeLvl() { document.getElementById('lvlOverlay').style.display = 'non
 
 function logout() {
   if (typeof closeMobileSidebar === 'function') closeMobileSidebar();
-  if (guestExpiryTimer) clearTimeout(guestExpiryTimer);
-  guestExpiryTimer = null;
   setAuthToken(null);
   currentUser = null;
   localStorage.removeItem('edubot_user');

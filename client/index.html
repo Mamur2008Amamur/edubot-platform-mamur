@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=20261207_guest_auth2">
+  <link rel="stylesheet" href="css/style.css?v=20261212_auth_refresh1">
 </head>
 
 <body>
@@ -99,7 +99,7 @@
         <div class="auth-intro">
           <div class="auth-intro-eyebrow"><span class="auth-status-dot"></span> SIZ UCHUN SHAXSIY O'QUV MAYDONI</div>
           <h1 id="authHeading">Xush kelibsiz</h1>
-          <p>Davom etish uchun hisobingizga kiring yoki bepul sinab ko'ring.</p>
+          <p>Hisobingizga kiring yoki yangi hisob yarating.</p>
         </div>
 
         <div id="authTabsRow" class="auth-tabs-bar">
@@ -116,18 +116,13 @@
         <div id="authError" class="auth-alert auth-alert-error" role="alert"></div>
         <div id="authSuccess" class="auth-alert auth-alert-success" role="status"></div>
 
-        <div id="loginForm">
-          <button type="button" onclick="quickGuestLogin(event)" class="auth-guest-btn auth-guest-primary">
-            ✨ Mehmon sifatida sinab ko'rish
-          </button>
-          <details class="auth-email-fallback">
-            <summary>Email va parol bilan kirish</summary>
+        <form id="loginForm" class="auth-form" onsubmit="login(event)">
           <div class="auth-field-group">
             <label for="loginEmail" class="auth-field-label">
               <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               Email
             </label>
-            <input type="email" id="loginEmail" class="auth-input" placeholder="siz@example.com" autocomplete="email" inputmode="email" onkeydown="if(event.key==='Enter')login(event)">
+            <input type="email" id="loginEmail" class="auth-input" placeholder="siz@example.com" autocomplete="email" inputmode="email" required>
           </div>
           <div class="auth-field-group">
             <div class="auth-label-row">
@@ -138,38 +133,32 @@
               <button type="button" class="auth-forgot-link" onclick="switchTab('forgot')">Unutdingizmi?</button>
             </div>
             <div class="auth-pw-wrap">
-              <input type="password" id="loginPassword" class="auth-input auth-input-pw" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')login(event)">
+              <input type="password" id="loginPassword" class="auth-input auth-input-pw" placeholder="••••••••" autocomplete="current-password" required>
               <button type="button" class="auth-pw-toggle" onclick="toggleAuthPassword('loginPassword', this)" aria-label="Parolni ko'rsatish" aria-pressed="false" title="Parolni ko'rsatish">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
-          <button type="button" onclick="login(event)" class="auth-primary-btn">
+          <button type="submit" class="auth-primary-btn">
             <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 4a7 7 0 0 1 5 5l-6 6-5-5 6-6zm-7 7l-4 4 4 4 4-4-4-4zm10 4l-4 4 4 4 4-4-4-4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="10" r="1.5" fill="currentColor"/></svg></span>
             Kirish
           </button>
-          </details>
-        </div>
+        </form>
 
-        <div id="registerForm" style="display:none;">
-          <button type="button" onclick="quickGuestLogin(event)" class="auth-guest-btn auth-guest-primary">
-            ✨ Mehmon sifatida sinab ko'rish
-          </button>
-          <details class="auth-email-fallback">
-            <summary>Email orqali hisob yaratish</summary>
+        <form id="registerForm" class="auth-form" style="display:none;" onsubmit="register(event)">
           <div class="auth-field-group">
             <label for="regName" class="auth-field-label">
               <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 18.2c1.4-2.7 4.1-4.2 7-4.2s5.6 1.5 7 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
               To'liq Ism
             </label>
-            <input type="text" id="regName" class="auth-input" placeholder="Ismingiz" autocomplete="name" onkeydown="if(event.key==='Enter')register(event)">
+            <input type="text" id="regName" class="auth-input" placeholder="Ismingiz" autocomplete="name" minlength="2" required>
           </div>
           <div class="auth-field-group">
             <label for="regEmail" class="auth-field-label">
               <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               Email
             </label>
-            <input type="email" id="regEmail" class="auth-input" placeholder="siz@example.com" autocomplete="email" inputmode="email" onkeydown="if(event.key==='Enter')register(event)">
+            <input type="email" id="regEmail" class="auth-input" placeholder="siz@example.com" autocomplete="email" inputmode="email" required>
           </div>
           <div class="auth-field-group">
             <label for="regPassword" class="auth-field-label">
@@ -177,28 +166,17 @@
               Parol (kamida 6 ta belgi)
             </label>
             <div class="auth-pw-wrap">
-              <input type="password" id="regPassword" class="auth-input auth-input-pw" placeholder="••••••••" autocomplete="new-password" onkeydown="if(event.key==='Enter')register(event)">
+              <input type="password" id="regPassword" class="auth-input auth-input-pw" placeholder="Kamida 6 ta belgi" autocomplete="new-password" minlength="6" required>
               <button type="button" class="auth-pw-toggle" onclick="toggleAuthPassword('regPassword', this)" aria-label="Parolni ko'rsatish" aria-pressed="false" title="Parolni ko'rsatish">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
-          <button type="button" onclick="register(event)" class="auth-primary-btn">
+          <button type="submit" class="auth-primary-btn">
             <span class="premium-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8L12 2zm6 11l.9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9L18 13zm-12 0l.9 2.1L9 16l-2.1.9L6 19l-.9-2.1L3 16l2.1-.9L6 13z" fill="currentColor"/></svg></span>
             Ro'yxatdan O'tish
           </button>
-          </details>
-        </div>
-
-        <div id="guestEmailForm" style="display:none;">
-          <div class="auth-field-group">
-            <label for="guestEmail" class="auth-field-label">Email (ixtiyoriy)</label>
-            <input type="email" id="guestEmail" class="auth-input" placeholder="eslatma uchun: siz@example.com" autocomplete="email" inputmode="email">
-          </div>
-          <p class="auth-form-sub">Tasdiqlash shart emas. Mehmon sessiyasi 24 soat davom etadi; email kiritsangiz, eslatma yuborishga urinib ko'ramiz.</p>
-          <button type="button" onclick="startGuestSession()" class="auth-primary-btn">Mehmon sifatida boshlash</button>
-          <button type="button" onclick="switchTab('login')" class="auth-back-link">← Orqaga</button>
-        </div>
+        </form>
 
         <div id="forgotForm" style="display:none;">
           <h2 class="auth-form-title">Parolni Tiklash</h2>
@@ -2516,7 +2494,7 @@
 <script src="js/english_module.js?v=20261205_course_arch2"></script>
 <script src="js/arena_module.js?v=20261201_arena1"></script>
 <script src="js/services.js?v=20261121_v3"></script>
-<script src="js/app.js?v=20261207_guest_auth2"></script>
+<script src="js/app.js?v=20261212_auth_refresh1"></script>
 <script src="js/whiteboard_tutor.js?v=20261205_alphabet_review3"></script>
 
 

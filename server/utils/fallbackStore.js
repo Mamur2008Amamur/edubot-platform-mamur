@@ -5,9 +5,6 @@ const users = new Map();
 const notes = new Map();
 const goals = new Map();
 const mistakes = new Map();
-const guestSessions = new Map();
-
-// Demo/personal hisoblar kodga hardcode qilinmaydi — foydalanuvchilar register orqali yaratiladi.
 
 // ── USERS ─────────────────────────────────────────────────────────────
 function findUserByEmail(email) {
@@ -201,16 +198,6 @@ function clearMistakes(userId) {
   return true;
 }
 
-function saveGuestSession(id, data) {
-  guestSessions.set(String(id), data);
-  return data;
-}
-
-function findGuestSession(id) {
-  if (!id) return null;
-  return guestSessions.get(String(id)) || null;
-}
-
 module.exports = {
   users,
   findUserByEmail,
@@ -230,7 +217,5 @@ module.exports = {
   getMistakesByUser,
   createMistake,
   deleteMistake,
-  clearMistakes,
-  saveGuestSession,
-  findGuestSession
+  clearMistakes
 };

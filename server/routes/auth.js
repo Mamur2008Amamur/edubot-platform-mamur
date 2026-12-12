@@ -4,13 +4,11 @@ const router  = express.Router();
 const jwt     = require('jsonwebtoken');
 const bcrypt  = require('bcryptjs');
 const User    = require('../models/User');
-const GuestSession = require('../models/GuestSession');
 const ActivityLog = require('../models/ActivityLog');
 const auth    = require('../middleware/auth');
 const fallbackStore = require('../utils/fallbackStore');
 
 const JWT_SECRET = require('../utils/jwtSecret');
-const GUEST_SESSION_MS = 24 * 60 * 60 * 1000;
 const MONGO_CONNECT_MS = 2500;
 
 async function sendResendEmail(payload) {
@@ -79,18 +77,16 @@ async function tryMongoConnection() {
 }
 
 function createToken(user) {
-  const isGuest = Boolean(user.guestSessionId || user.guest);
   return jwt.sign(
     {
       id: user._id || user.id,
       email: user.email,
       name: user.name,
       role: user.role || 'student',
-      xp: user.xp || 0,
-      ...(isGuest ? { guest: true, guestSessionId: String(user.guestSessionId || user._id || user.id) } : {})
+      xp: user.xp || 0
     },
     JWT_SECRET,
-    { expiresIn: isGuest ? '24h' : '7d' }
+    { expiresIn: '7d' }
   );
 }
 
@@ -102,8 +98,6 @@ function formatUserResponse(user) {
     _id: user._id || user.id,
     name: user.name,
     email: user.email,
-    guest: Boolean(user.guest),
-    guestExpiresAt: user.guestExpiresAt || null,
     role: user.role || 'student',
     xp: realXP,
     streak: user.streak || 0,
@@ -284,88 +278,6 @@ router.post('/login', async (req, res) => {
   }
 });
 
-router.post('/guest/start', async (req, res) => {
-  const rawEmail = typeof req.body.email === 'string' ? req.body.email.trim() : '';
-  const email = rawEmail ? rawEmail.toLowerCase() : null;
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))
-    return res.status(400).json({ message: 'Email formatini tekshiring yoki maydonni bo‘sh qoldiring.' });
-
-  try {
-    const expiresAt = new Date(Date.now() + GUEST_SESSION_MS);
-    let notice = 'Mehmon sessiyasi 24 soat davom etadi. Muddati tugagach, saytda xabar ko‘rasiz.';
-    let emailReminderScheduled = false;
-    let guestId;
-
-    const mongoReady = await tryMongoConnection();
-    if (mongoReady) {
-      try {
-        const guest = await withTimeout(
-          GuestSession.create({ email, expiresAt }),
-          3000,
-          'Mehmon sessiyasi yaratilmadi'
-        );
-        guestId = guest._id;
-
-        if (email) {
-          if (process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
-            try {
-              const reminder = await sendResendEmail({
-                to: [email],
-                subject: 'EduBot AI — 24 soatlik mehmon muddati tugadi',
-                scheduled_at: expiresAt.toISOString(),
-                html: '<p>EduBot AI mehmon sifatida foydalanish muddati tugadi.</p><p>Davom etish uchun saytga qaytib, emailingiz va parolingiz bilan kiring.</p>'
-              });
-              if (reminder && reminder.id) {
-                guest.reminderEmailId = reminder.id;
-                await guest.save().catch(() => {});
-                emailReminderScheduled = true;
-                notice = '24 soatdan keyin emailingizga eslatma yuboramiz.';
-              }
-            } catch (error) {
-              console.warn('Mehmon email eslatmasi rejalashtirilmadi:', error.message);
-              notice = 'Mehmon sessiyasi 24 soatga ochildi. Email eslatmasi sozlanmagan; muddati tugagach, saytda xabar ko‘rasiz.';
-            }
-          } else {
-            notice = 'Mehmon sessiyasi 24 soatga ochildi. Email eslatmasi sozlanmagan; muddati tugagach, saytda xabar ko‘rasiz.';
-          }
-        }
-      } catch (dbErr) {
-        console.warn('MongoDB guest xatosi, fallback ishlatiladi:', dbErr.message);
-      }
-    }
-
-    if (!guestId) {
-      guestId = 'guestfb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-      fallbackStore.saveGuestSession(String(guestId), { email, expiresAt });
-      notice = 'Mehmon sessiyasi 24 soatga ochildi (tez rejim).';
-    }
-
-    const user = {
-      id: `guest_${guestId}`,
-      _id: `guest_${guestId}`,
-      guestSessionId: guestId,
-      guest: true,
-      guestExpiresAt: expiresAt.toISOString(),
-      name: "O'quvchi (Mehmon)",
-      email: email || '',
-      role: 'student',
-      xp: 0,
-      streak: 0,
-      subscription: { plan: 'FREE' },
-      xpHistory: []
-    };
-    return res.json({
-      token: createToken(user),
-      user: formatUserResponse(user),
-      notice,
-      emailReminderScheduled
-    });
-  } catch (err) {
-    console.error('Mehmon sessiyasi xatosi:', err.message);
-    res.status(err.status || 500).json({ message: err.message || 'Mehmon sessiyasini boshlashda xato.' });
-  }
-});
-
 // ── Joriy foydalanuvchi (Me) ───────────────────────────────────────
 router.get('/me', auth, (req, res) => {
   res.json({ user: formatUserResponse(req.user) });
@@ -374,8 +286,6 @@ router.get('/me', auth, (req, res) => {
 // ── Parol o'zgartirish ─────────────────────────────────────────────
 router.patch('/change-password', auth, async (req, res) => {
   try {
-    if (req.user.guest)
-      return res.status(403).json({ message: 'Mehmon hisobida parol o‘zgartirib bo‘lmaydi. Avval doimiy hisob yarating.' });
     const { currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword)
       return res.status(400).json({ message: 'Joriy va yangi parolni kiriting' });
