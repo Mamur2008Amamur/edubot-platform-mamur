@@ -222,6 +222,7 @@
       background: var(--bg);
       color: var(--text);
       overflow-x: hidden;
+      overflow-y: hidden;
       min-height: 100vh;
       letter-spacing: 0;
       line-height: 1.5;
@@ -405,7 +406,7 @@
       justify-content: center;
       padding: 50px 45px;
       position: relative;
-      overflow-y: auto
+      overflow-y: hidden
     }
 
     .auth-logo-wrap {

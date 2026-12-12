@@ -6877,3 +6877,10 @@ function backToMathTopics() {
   document.getElementById('courseDetail').style.display = 'block';
   renderMathTopics(MQ.grade);
 }
+
+// Initialize auth tab on page load
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => switchTab('login'));
+} else {
+  switchTab('login');
+}
