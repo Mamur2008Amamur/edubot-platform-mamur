@@ -11099,7 +11099,7 @@ body.light-mode .google-signin-btn {
   .auth-screen {
     flex-direction: column;
     justify-content: center;
-    background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.18), transparent 45%), #0b1120;
+    background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.25), transparent 45%), #1e1b4b;
   }
   body.light-mode .auth-screen {
     background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.12), transparent 45%), #f1f5f9;
@@ -12524,7 +12524,7 @@ body.light-mode .auth-input { background: #fff; border-color: #d7deea; }
 }
 
 @media (max-width: 900px) {
-  .auth-screen { background: radial-gradient(ellipse at 50% 0%, rgba(64, 90, 196, .2), transparent 42%), #080d18; }
+  .auth-screen { background: radial-gradient(ellipse at 50% 0%, rgba(99, 102, 241, 0.25), transparent 42%), #1e1b4b; }
   .auth-right-panel { min-height: 100vh; min-height: 100dvh; justify-content: center; padding: 32px 22px calc(32px + env(safe-area-inset-bottom, 0px)) !important; background: transparent !important; }
   .auth-panel-inner { max-width: 430px; padding: clamp(22px, 5vw, 34px); border: 1px solid rgba(148, 163, 184, .14); border-radius: 22px; background: rgba(12, 19, 32, .91); box-shadow: 0 26px 80px rgba(0, 0, 0, .34); backdrop-filter: blur(18px); }
   .auth-mobile-brand { margin-bottom: 30px; }
