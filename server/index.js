@@ -5,7 +5,6 @@ const cors          = require('cors');
 const helmet        = require('helmet');
 const rateLimit     = require('express-rate-limit');
 const mongoSanitize = require('express-mongo-sanitize');
-const xss           = require('xss-clean');
 const path          = require('path');
 
 const compression = require('compression');
@@ -71,7 +70,6 @@ app.use(cors({
 app.use(express.json({ limit: '256kb' }));
 app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 app.use(mongoSanitize());
-app.use(xss());
 
 // Rate limiting - Vercel serverless uchun moslashtirilgan
 const globalLimit = rateLimit({ windowMs: 15*60*1000, max: 500, standardHeaders: true, legacyHeaders: false, message: { message: "Juda ko'p so'rov. 15 daqiqadan keyin urinib ko'ring." } });

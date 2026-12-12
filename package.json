@@ -18,8 +18,7 @@
     "google-auth-library": "^11.0.2",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.0.0",
-    "xss-clean": "^0.1.4"
+    "mongoose": "^8.0.0"
   },
   "devDependencies": {
     "@babel/preset-env": "^7.29.2",
